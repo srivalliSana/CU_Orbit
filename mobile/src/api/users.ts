@@ -32,6 +32,8 @@ export interface ProfileUpdate {
   status_duration_minutes?: number | null;
   email_digest_opt_out?: boolean;
   has_onboarded?: boolean;
+  // "MM-DD" only, no year — Birthday Bot's source of truth. null clears it.
+  birthday?: string | null;
 }
 
 // The path segment is ignored server-side (you may only edit your own

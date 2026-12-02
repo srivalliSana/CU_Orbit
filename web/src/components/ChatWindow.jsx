@@ -4,7 +4,8 @@ import MessageBubble from './MessageBubble';
 import Composer from './Composer';
 import ForwardModal from './ForwardModal';
 import PollComposerModal from './PollComposerModal';
-import { createPoll, getConversationPrefs, getMessages, markConversationRead, sendMessage, setConversationPref, uploadFile, starMessage, hideMessage, deleteMessage } from '../api/chat';
+import EventComposerModal from './EventComposerModal';
+import { createPoll, createEvent, getConversationPrefs, getMessages, markConversationRead, sendMessage, setConversationPref, uploadFile, starMessage, hideMessage, deleteMessage } from '../api/chat';
 import { cancelScheduledMessage, createScheduledMessage, getScheduledMessages } from '../api/scheduled';
 import { getChannelMembers } from '../api/channels';
 import { dayLabel, lastSeenLabel } from '../lib/format';
@@ -81,6 +82,7 @@ export default function ChatWindow({ chat, user, onSent, onOpenContact, onOpenCh
     refreshMessages();
   };
   const [creatingPoll, setCreatingPoll] = useState(false);
+  const [creatingEvent, setCreatingEvent] = useState(false);
   const [highlightId, setHighlightId] = useState(null);
   const [ephemeralNotice, setEphemeralNotice] = useState(null);
   const [wallpaper, setWallpaper] = useState(null);
@@ -148,6 +150,10 @@ export default function ChatWindow({ chat, user, onSent, onOpenContact, onOpenCh
     const offPoll = on('poll-updated', (poll) => {
       setMessages((prev) => prev.map((m) => (m.poll?.id === poll.id ? { ...m, poll } : m)));
     });
+    // Every viewer's RSVP counts update live, same reasoning as poll-updated.
+    const offEvent = on('event-updated', (event) => {
+      setMessages((prev) => prev.map((m) => (m.event?.id === event.id ? { ...m, event } : m)));
+    });
     // A slash command's private (ephemeral) reply — never a real Message row,
     // pushed only to whoever ran the command, so it can't ever show up via
     // the normal fetch/poll and can't be seen by anyone else in the channel.
@@ -155,7 +161,7 @@ export default function ChatWindow({ chat, user, onSent, onOpenContact, onOpenCh
       if (e.channel_id !== chat.id) return;
       setEphemeralNotice(e);
     });
-    return () => { offMessage(); offRead(); offTyping(); offPoll(); offEphemeral(); leave(chat.id); };
+    return () => { offMessage(); offRead(); offTyping(); offPoll(); offEvent(); offEphemeral(); leave(chat.id); };
   }, [chat.id, user?.id]);
 
   // Typing indicators expire on their own; the server never sends a "stopped".
@@ -376,6 +382,12 @@ export default function ChatWindow({ chat, user, onSent, onOpenContact, onOpenCh
     onSent?.();
   };
 
+  const handleCreateEvent = async ({ title, description, eventAt }) => {
+    await createEvent(chat.id, { title, description, eventAt });
+    setCreatingEvent(false);
+    onSent?.();
+  };
+
   let lastDay = null;
 
   return (
@@ -521,7 +533,7 @@ export default function ChatWindow({ chat, user, onSent, onOpenContact, onOpenCh
         >
           <span className="shrink-0">📌</span>
           <span className="truncate">
-            <span className="font-semibold">Pinned:</span> {pinned.text || (pinned.type === 'poll' ? pinned.poll?.question : 'Attachment')}
+            <span className="font-semibold">Pinned:</span> {pinned.text || (pinned.type === 'poll' ? pinned.poll?.question : pinned.type === 'event' ? pinned.event?.title : 'Attachment')}
           </span>
         </button>
       )}
@@ -646,11 +658,16 @@ export default function ChatWindow({ chat, user, onSent, onOpenContact, onOpenCh
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}
           onCreatePoll={chat.kind === 'channel' ? () => setCreatingPoll(true) : undefined}
+          onCreateEvent={chat.kind === 'channel' ? () => setCreatingEvent(true) : undefined}
         />
       )}
 
       {creatingPoll && (
         <PollComposerModal onCreate={handleCreatePoll} onClose={() => setCreatingPoll(false)} />
+      )}
+
+      {creatingEvent && (
+        <EventComposerModal onCreate={handleCreateEvent} onClose={() => setCreatingEvent(false)} />
       )}
 
       {forwarding.length > 0 && (

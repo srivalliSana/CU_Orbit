@@ -11,6 +11,7 @@ import {
   type ActivitySummary, type AuditLogEntry, type DeletedMessage, type SecurityEvent, type SystemHealth,
   type WorkspacePermissions,
 } from "../../api/admin";
+import { getHome } from "../../api/home";
 import { apiErrorMessage } from "../../api/client";
 import { timeLabel } from "../../lib/format";
 import { useAuthStore } from "../../state/authStore";
@@ -61,11 +62,31 @@ function PermissionsTab() {
   const colors = useThemeColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [perms, setPerms] = useState<WorkspacePermissions | null>(null);
+  const [channels, setChannels] = useState<{ id: string; name: string }[]>([]);
+  const [channelPickerOpen, setChannelPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [birthdaySaving, setBirthdaySaving] = useState(false);
   const queryClient = useQueryClient();
 
   useEffect(() => { getPermissions().then(setPerms).catch((e) => setError(apiErrorMessage(e))); }, []);
+  // Only the channels this admin is actually a member of — good enough for
+  // picking a celebrations channel (there's no separate "every channel in
+  // the workspace" admin endpoint).
+  useEffect(() => { getHome().then((d) => setChannels(d.channels)).catch(() => {}); }, []);
+
+  const setBirthdayChannel = async (channelId: string | null) => {
+    setChannelPickerOpen(false);
+    setBirthdaySaving(true);
+    try {
+      const updated = await setPermissions({ birthday_channel_id: channelId });
+      setPerms(updated);
+    } catch (e) {
+      setError(apiErrorMessage(e));
+    } finally {
+      setBirthdaySaving(false);
+    }
+  };
 
   const toggle = async () => {
     if (!perms) return;
@@ -104,6 +125,34 @@ function PermissionsTab() {
         </View>
         <Switch value={perms.restrict_channel_creation} onValueChange={toggle} disabled={saving} />
       </View>
+
+      <Text style={styles.sectionLabel}>BIRTHDAY BOT</Text>
+      <Pressable style={styles.permRow} onPress={() => setChannelPickerOpen(true)} disabled={birthdaySaving}>
+        <View style={{ flex: 1, paddingRight: 10 }}>
+          <Text style={styles.permTitle}>Celebrations channel</Text>
+          <Text style={styles.permDetail}>
+            {perms.birthday_channel_id
+              ? `Posts in #${channels.find((c) => c.id === perms.birthday_channel_id)?.name ?? "…"} every morning for anyone with a birthday today.`
+              : "Not set — Birthday Bot stays quiet until a channel is chosen."}
+          </Text>
+        </View>
+        {birthdaySaving ? <ActivityIndicator color={colors.primary} /> : <Text style={{ color: colors.primary, fontSize: 13 }}>Change</Text>}
+      </Pressable>
+
+      <ActionSheet
+        visible={channelPickerOpen}
+        title="Celebrations channel"
+        actions={[
+          { key: "none", label: "None", icon: "close-circle-outline", onPress: () => setBirthdayChannel(null) },
+          ...channels.map((c) => ({
+            key: c.id,
+            label: `#${c.name}`,
+            icon: "megaphone-outline" as const,
+            onPress: () => setBirthdayChannel(c.id),
+          })),
+        ]}
+        onClose={() => setChannelPickerOpen(false)}
+      />
     </View>
   );
 }

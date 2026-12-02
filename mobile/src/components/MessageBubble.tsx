@@ -66,6 +66,7 @@ export default function MessageBubble({
   onReply,
   onOpenProfile,
   onVote,
+  onRsvp,
   onAction,
   onJumpToMessage,
   highlighted,
@@ -93,6 +94,7 @@ export default function MessageBubble({
   onReply?: () => void;
   onOpenProfile?: (userId: string) => void;
   onVote?: (optionIndex: number) => void;
+  onRsvp?: (response: "yes" | "no" | "maybe") => void;
   onAction?: (actionId: string, value: string | undefined) => void;
   onJumpToMessage?: (messageId: string) => void;
   currentUserId?: string;
@@ -367,6 +369,39 @@ export default function MessageBubble({
           </View>
         ) : null}
 
+        {message.type === "event" && message.event ? (
+          <View style={styles.eventBox}>
+            <Text style={styles.eventTitle}>📅 {message.event.title}</Text>
+            {message.event.description ? <Text style={styles.eventDescription}>{message.event.description}</Text> : null}
+            <Text style={styles.eventWhen}>
+              {new Date(message.event.event_at).toLocaleString(undefined, {
+                weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+              })}
+              {message.event.is_past ? " · Past" : ""}
+            </Text>
+            <View style={styles.eventRsvpRow}>
+              {([
+                { key: "yes", label: "Going", icon: "✅" },
+                { key: "maybe", label: "Maybe", icon: "❔" },
+                { key: "no", label: "Can't go", icon: "❌" },
+              ] as const).map((opt) => {
+                const mine = message.event!.my_response === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => onRsvp?.(opt.key)}
+                    style={[styles.eventRsvpButton, mine && styles.eventRsvpButtonMine]}
+                  >
+                    <Text style={[styles.eventRsvpButtonText, mine && styles.eventRsvpButtonTextMine]}>
+                      {opt.icon} {opt.label} ({message.event!.counts[opt.key]})
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
         {message.poll ? (
           <Modal visible={votesVisible} transparent animationType="fade" onRequestClose={() => setVotesVisible(false)}>
             <Pressable style={styles.votesBackdrop} onPress={() => setVotesVisible(false)}>
@@ -446,7 +481,7 @@ export default function MessageBubble({
           </Pressable>
         ) : null}
 
-        {message.text && message.type !== "poll" ? (
+        {message.text && message.type !== "poll" && message.type !== "event" ? (
           <Text style={[styles.text, isOwn && styles.textOwn]}>
             {renderMessageText(
               message.text,
@@ -813,6 +848,49 @@ const makeStyles = (colors: ReturnType<typeof useThemeColors>) => StyleSheet.cre
   pollBox: {
     minWidth: 220,
     marginBottom: 4,
+  },
+  eventBox: {
+    minWidth: 220,
+    marginBottom: 4,
+  },
+  eventTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: colors.text,
+    marginBottom: 2,
+  },
+  eventDescription: {
+    fontSize: 12.5,
+    color: colors.textMuted,
+    marginBottom: 4,
+  },
+  eventWhen: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: colors.primary,
+    marginBottom: 8,
+  },
+  eventRsvpRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  eventRsvpButton: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+  },
+  eventRsvpButtonMine: {
+    backgroundColor: colors.primary,
+  },
+  eventRsvpButtonText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: colors.text,
+  },
+  eventRsvpButtonTextMine: {
+    color: colors.primaryText,
   },
   pollQuestion: {
     fontSize: 14,

@@ -147,6 +147,23 @@ export const createPoll = (
     })
     .then((res) => res.data);
 
+export type EventSummary = NonNullable<Message["event"]>;
+
+export const createEvent = (channelId: string, params: { title: string; description?: string; eventAt: string }) =>
+  client
+    .post<{ message: Message; event: EventSummary }>(`/channels/${channelId}/events`, {
+      title: params.title,
+      description: params.description,
+      eventAt: params.eventAt,
+    })
+    .then((res) => res.data);
+
+export const getEvent = (eventId: string) =>
+  client.get<EventSummary>(`/events/${eventId}`).then((res) => res.data);
+
+export const rsvpEvent = (eventId: string, response: "yes" | "no" | "maybe") =>
+  client.post<EventSummary>(`/events/${eventId}/rsvp`, { response }).then((res) => res.data);
+
 export const votePoll = (pollId: string, optionIndex: number) =>
   client.post<PollSummary>(`/polls/${pollId}/vote`, { optionIndex }).then((res) => res.data);
 

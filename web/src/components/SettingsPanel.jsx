@@ -84,6 +84,23 @@ export default function SettingsPanel({ user, onClose, onSignOut, onUpdated }) {
     }
   };
 
+  // "MM-DD" only, no year — Birthday Bot's source of truth. <input
+  // type="month-day"> doesn't exist, so a plain date input is used and its
+  // year component is discarded on save.
+  const [birthdayBusy, setBirthdayBusy] = useState(false);
+  const birthdayInputValue = user?.birthday ? `2000-${user.birthday}` : '';
+
+  const saveBirthday = async (value) => {
+    setBirthdayBusy(true);
+    try {
+      const birthday = value ? value.slice(5) : null;   // "2000-MM-DD" -> "MM-DD"
+      const updated = await updateProfile({ birthday });
+      onUpdated?.(updated);
+    } finally {
+      setBirthdayBusy(false);
+    }
+  };
+
   const choose = (value) => {
     setThemeMode(value);
     setMode(value);
@@ -188,6 +205,36 @@ export default function SettingsPanel({ user, onClose, onSignOut, onUpdated }) {
               />
             </button>
           </div>
+        </div>
+
+        <h3 className="mt-6 text-xs font-semibold uppercase tracking-wide text-slate-400">Birthday</h3>
+        <div className="mt-2 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-sm text-slate-700 dark:text-slate-200">Your birthday</p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {user?.birthday
+                  ? 'Birthday Bot will celebrate you every year on this day.'
+                  : 'Opt in to have Birthday Bot celebrate you — day and month only, no year.'}
+              </p>
+            </div>
+            <input
+              type="date"
+              value={birthdayInputValue}
+              disabled={birthdayBusy}
+              onChange={(e) => saveBirthday(e.target.value)}
+              className="shrink-0 rounded-lg bg-slate-100 px-2 py-1.5 text-xs text-slate-700 outline-none focus:ring-2 focus:ring-accent-500/40 dark:bg-slate-800 dark:text-slate-200"
+            />
+          </div>
+          {user?.birthday && (
+            <button
+              onClick={() => saveBirthday(null)}
+              disabled={birthdayBusy}
+              className="mt-3 border-t border-slate-100 pt-3 text-xs font-medium text-red-600 hover:text-red-700 disabled:opacity-50 dark:border-slate-800"
+            >
+              Clear birthday
+            </button>
+          )}
         </div>
 
         <h3 className="mt-6 text-xs font-semibold uppercase tracking-wide text-slate-400">Security</h3>

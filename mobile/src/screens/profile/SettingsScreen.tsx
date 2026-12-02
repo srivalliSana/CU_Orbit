@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import DateTimePicker from "@react-native-community/datetimepicker";
 
 import Avatar from "../../components/Avatar";
 import { useThemeColors, useThemeStore, type ThemeMode } from "../../state/themeStore";
@@ -108,6 +109,26 @@ export default function SettingsScreen() {
     }
   };
 
+  // "MM-DD" only, no year — Birthday Bot's source of truth. The picker
+  // still shows a full date (no month/day-only picker on either platform);
+  // a placeholder year is discarded in saveBirthday below.
+  const [birthdayBusy, setBirthdayBusy] = useState(false);
+  const [birthdayPickerOpen, setBirthdayPickerOpen] = useState(false);
+  const birthdayDate = user?.birthday
+    ? new Date(2000, Number(user.birthday.slice(0, 2)) - 1, Number(user.birthday.slice(3, 5)))
+    : new Date(2000, 0, 1);
+
+  const saveBirthday = async (date: Date | null) => {
+    setBirthdayBusy(true);
+    try {
+      const value = date ? `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}` : null;
+      const updated = await updateProfile({ birthday: value });
+      useAuthStore.getState().updateUser(updated);
+    } finally {
+      setBirthdayBusy(false);
+    }
+  };
+
   return (
     <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={styles.container}>
       <Text style={[styles.sectionTitle, { color: colors.textMuted }]}>Theme</Text>
@@ -193,6 +214,57 @@ export default function SettingsScreen() {
             <Switch value={!user?.email_digest_opt_out} onValueChange={toggleDigest} />
           )}
         </View>
+      </View>
+
+      <Text style={[styles.sectionTitle, { color: colors.textMuted }]}>Birthday</Text>
+      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <View style={styles.row}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.rowText, { color: colors.text }]}>Your birthday</Text>
+            <Text style={[styles.hint, { color: colors.textMuted, padding: 0, marginTop: 2 }]}>
+              {user?.birthday
+                ? `Birthday Bot will celebrate you on ${birthdayDate.toLocaleDateString(undefined, { month: "long", day: "numeric" })}.`
+                : "Opt in to have Birthday Bot celebrate you — day and month only, no year."}
+            </Text>
+          </View>
+          {birthdayBusy ? (
+            <ActivityIndicator size="small" color={colors.primary} />
+          ) : (
+            <Pressable onPress={() => setBirthdayPickerOpen(true)}>
+              <Text style={[styles.rowText, { color: colors.primary, fontSize: 13 }]}>{user?.birthday ? "Change" : "Set"}</Text>
+            </Pressable>
+          )}
+        </View>
+        {user?.birthday && !birthdayBusy ? (
+          <View style={[styles.row, { borderTopWidth: 1, borderTopColor: colors.border }]}>
+            <Pressable onPress={() => saveBirthday(null)}>
+              <Text style={[styles.rowText, { color: colors.danger, fontSize: 13 }]}>Clear birthday</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        {birthdayPickerOpen && Platform.OS === "android" && (
+          <DateTimePicker
+            value={birthdayDate}
+            mode="date"
+            onChange={(event, picked) => {
+              setBirthdayPickerOpen(false);
+              if (event.type !== "dismissed" && picked) saveBirthday(picked);
+            }}
+          />
+        )}
+        {birthdayPickerOpen && Platform.OS === "ios" && (
+          <View style={[styles.row, { borderTopWidth: 1, borderTopColor: colors.border }]}>
+            <DateTimePicker
+              value={birthdayDate}
+              mode="date"
+              display="spinner"
+              onChange={(_, picked) => picked && saveBirthday(picked)}
+            />
+            <Pressable onPress={() => setBirthdayPickerOpen(false)}>
+              <Text style={[styles.rowText, { color: colors.primary, fontSize: 13, fontWeight: "700" }]}>Done</Text>
+            </Pressable>
+          </View>
+        )}
       </View>
 
       <Text style={[styles.sectionTitle, { color: colors.textMuted }]}>Security</Text>

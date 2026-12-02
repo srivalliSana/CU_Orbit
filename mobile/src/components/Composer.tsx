@@ -66,6 +66,7 @@ export default function Composer({
   replyTo,
   onCancelReply,
   onCreatePoll,
+  onCreateEvent,
 }: {
   onSend: (payload: SendPayload) => void;
   onSchedule?: (payload: SendPayload & { sendAt: string }) => void;
@@ -75,6 +76,7 @@ export default function Composer({
   replyTo?: ReplyTarget | null;
   onCancelReply?: () => void;
   onCreatePoll?: () => void;
+  onCreateEvent?: () => void;
 }) {
   const colors = useThemeColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -606,6 +608,15 @@ export default function Composer({
                   >
                     <Text style={styles.attachMenuIcon}>📊</Text>
                     <Text style={styles.attachMenuText}>Poll</Text>
+                  </Pressable>
+                ) : null}
+                {kind === "channel" && onCreateEvent ? (
+                  <Pressable
+                    style={styles.attachMenuRow}
+                    onPress={() => { setAttachMenuOpen(false); onCreateEvent(); }}
+                  >
+                    <Text style={styles.attachMenuIcon}>📅</Text>
+                    <Text style={styles.attachMenuText}>Event</Text>
                   </Pressable>
                 ) : null}
                 <Pressable

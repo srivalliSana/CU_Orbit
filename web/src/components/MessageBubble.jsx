@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { clockLabel } from '../lib/format';
 import { renderInlineText, renderMessageText } from '../lib/markdown';
-import { deleteMessage, editMessage, getReads, hideMessage, reactToMessage, sendMessageAction, setMessagePinned, starMessage, unstarMessage, votePoll } from '../api/chat';
+import { deleteMessage, editMessage, getReads, hideMessage, reactToMessage, rsvpEvent, sendMessageAction, setMessagePinned, starMessage, unstarMessage, votePoll } from '../api/chat';
 import Avatar from './Avatar';
 import EmojiPicker, { useCustomEmojiMap } from './EmojiPicker';
 import PollVotesModal from './PollVotesModal';
@@ -226,6 +226,14 @@ export default function MessageBubble({
     try {
       const result = await votePoll(m.poll.id, optionIndex);
       if (result?.quiz_mode && result.my_correct) burstConfetti(pollRef.current);
+      onChanged?.();
+    } finally { setBusy(false); }
+  };
+
+  const rsvp = async (response) => {
+    setBusy(true);
+    try {
+      await rsvpEvent(m.event.id, response);
       onChanged?.();
     } finally { setBusy(false); }
   };
@@ -531,6 +539,44 @@ export default function MessageBubble({
             <PollVotesModal poll={m.poll} onClose={() => setViewingVotes(false)} />
           )}
 
+          {m.type === 'event' && m.event && (
+            <div className="mb-1 min-w-[220px]" onClick={(e) => e.stopPropagation()}>
+              <p className={`mb-1 text-sm font-semibold ${own ? 'text-white' : 'text-slate-800 dark:text-slate-100'}`}>
+                📅 {m.event.title}
+              </p>
+              {m.event.description && (
+                <p className={`mb-1 text-xs ${own ? 'text-accent-100' : 'text-slate-500 dark:text-slate-400'}`}>{m.event.description}</p>
+              )}
+              <p className={`mb-2 text-[11px] font-semibold ${own ? 'text-accent-100' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                {new Date(m.event.event_at).toLocaleString(undefined, {
+                  weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+                })}
+                {m.event.is_past ? ' · Past' : ''}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { key: 'yes', label: 'Going', icon: '✅' },
+                  { key: 'maybe', label: 'Maybe', icon: '❔' },
+                  { key: 'no', label: "Can't go", icon: '❌' },
+                ].map((opt) => {
+                  const mine = m.event.my_response === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      disabled={busy}
+                      onClick={() => rsvp(opt.key)}
+                      className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+                        mine ? 'bg-accent-600 text-white' : own ? 'bg-accent-500/40 text-white' : 'bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {opt.icon} {opt.label} ({m.event.counts[opt.key]})
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {media && m.type === 'image' && (
             <img
               src={media.url}
@@ -589,7 +635,7 @@ export default function MessageBubble({
               </div>
             </div>
           ) : (
-            m.text && m.type !== 'poll' ? (
+            m.text && m.type !== 'poll' && m.type !== 'event' ? (
               <div className="whitespace-pre-wrap break-words text-sm">
                 {renderMessageText(m.text, {
                   linkClassName: own ? 'underline underline-offset-2 text-accent-100' : 'underline underline-offset-2 text-accent-600 dark:text-accent-400',

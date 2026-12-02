@@ -18,6 +18,7 @@ export interface User {
   is_blocked_by_me?: boolean;
   is_active?: boolean;
   dnd_until?: string | null;
+  birthday?: string | null;
 }
 
 export interface MessagePreview {
@@ -123,6 +124,18 @@ export interface Message {
     correct_option_index: number | null;
     my_correct: boolean | null;
     correct_count: number | null;
+  } | null;
+  event?: {
+    id: string;
+    channel_id: string;
+    created_by: string;
+    created_by_name: string | null;
+    title: string;
+    description: string | null;
+    event_at: number;
+    counts: { yes: number; no: number; maybe: number };
+    my_response: "yes" | "no" | "maybe" | null;
+    is_past: boolean;
   } | null;
   enriched_mentions: EnrichedMention[];
 }

@@ -15,6 +15,7 @@ import {
   starMessage,
   unstarMessage,
   votePoll,
+  rsvpEvent,
 } from "../api/messages";
 import type { Message } from "../types/api";
 
@@ -221,6 +222,13 @@ export function useMessages(containerId: string) {
     },
   });
 
+  const rsvp = useMutation({
+    mutationFn: (params: { eventId: string; response: "yes" | "no" | "maybe" }) => rsvpEvent(params.eventId, params.response),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["messages", containerId] });
+    },
+  });
+
   return {
     ...query,
     // Overrides query.data (the raw {pages, pageParams}) with the
@@ -230,6 +238,6 @@ export function useMessages(containerId: string) {
     loadOlder: query.fetchNextPage,
     hasOlder: !!query.hasNextPage,
     loadingOlder: query.isFetchingNextPage,
-    send, retrySend, react, remove, hide, edit, pin, star, vote, action,
+    send, retrySend, react, remove, hide, edit, pin, star, vote, action, rsvp,
   };
 }

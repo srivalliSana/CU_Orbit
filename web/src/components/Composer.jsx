@@ -38,7 +38,7 @@ function ToolButton({ label, onClick, children }) {
   );
 }
 
-export default function Composer({ chatId, isChannel, onSend, onSchedule, onTyping, replyTo, onCancelReply, onCreatePoll }) {
+export default function Composer({ chatId, isChannel, onSend, onSchedule, onTyping, replyTo, onCancelReply, onCreatePoll, onCreateEvent }) {
   const [text, setText] = useState('');
   // Multiple attachments: picked/dropped files pile up here and are sent as
   // one message per file (in order) on submit — there's no multi-attachment
@@ -566,6 +566,14 @@ export default function Composer({ chatId, isChannel, onSend, onSchedule, onTypi
                     className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-sm text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     <span className="w-4 text-center">📊</span><span>Poll</span>
+                  </button>
+                )}
+                {isChannel && onCreateEvent && (
+                  <button
+                    onClick={() => { setAttachMenuOpen(false); onCreateEvent(); }}
+                    className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-sm text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    <span className="w-4 text-center">📅</span><span>Event</span>
                   </button>
                 )}
                 {/* Below sm, the standalone Aa/schedule buttons are hidden to

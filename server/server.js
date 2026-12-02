@@ -270,6 +270,9 @@ const User = sequelize.define('User', {
     // basically every request via touchLastSeen/socket connect), so a DND
     // window can't be silently clobbered by the next API call.
     dnd_until: { type: DataTypes.DATE, allowNull: true },
+    // Opt-in, "MM-DD" only (no year) — Birthday Bot's source of truth. Null
+    // means this user has never set one and is simply skipped every day.
+    birthday: { type: DataTypes.STRING, allowNull: true },
 });
 
 const Workspace = sequelize.define('Workspace', {
@@ -284,6 +287,14 @@ const Workspace = sequelize.define('Workspace', {
     // Private-channel creation has its own separate admin-only rule either
     // way (see POST /api/workspaces/:workspaceId/channels).
     restrict_channel_creation: { type: DataTypes.BOOLEAN, defaultValue: false },
+    // Birthday Bot's one designated celebrations channel — like Slack's
+    // BirthdayBot, there's a single admin-chosen channel, not a per-channel
+    // setting, since birthdays aren't tied to any one conversation.
+    birthday_channel_id: { type: DataTypes.UUID, allowNull: true },
+    // "YYYY-MM-DD" of the last day the birthday sweep actually ran — guards
+    // against double-posting if the server restarts within the same minute
+    // window the sweep fires in.
+    last_birthday_run_date: { type: DataTypes.STRING, allowNull: true },
 });
 
 const Channel = sequelize.define('Channel', {
@@ -369,7 +380,7 @@ const Message = sequelize.define('Message', {
     senderName: { type: DataTypes.STRING },
     senderAvatarUrl: { type: DataTypes.STRING },
     body: { type: DataTypes.TEXT },
-    type: { type: DataTypes.ENUM('text', 'image', 'video', 'voice', 'file', 'system', 'poll'), defaultValue: 'text' },
+    type: { type: DataTypes.ENUM('text', 'image', 'video', 'voice', 'file', 'system', 'poll', 'event'), defaultValue: 'text' },
     attachments: { type: DataTypes.JSON, defaultValue: [] },
     reactions: { type: DataTypes.JSON, defaultValue: [] },
     thread_reply_count: { type: DataTypes.INTEGER, defaultValue: 0 },
@@ -396,6 +407,9 @@ const Message = sequelize.define('Message', {
     forwarded_from: { type: DataTypes.JSON, allowNull: true },
     // Set only when type === 'poll' — the Poll row holds the question/options/votes.
     poll_id: { type: DataTypes.UUID, allowNull: true },
+    // Set only when type === 'event' — mirrors poll_id's pattern; the Event
+    // row holds the title/time/RSVPs.
+    event_id: { type: DataTypes.UUID, allowNull: true },
 }, {
     // Every hot read path filters on one of these plus an ORDER BY timestamp
     // (chat history, home feed's last-message lookup, unread counts) — without
@@ -479,6 +493,36 @@ const PollVote = sequelize.define('PollVote', {
     option_index: { type: DataTypes.INTEGER, allowNull: false },
 }, {
     indexes: [{ unique: true, fields: ['poll_id', 'user_id', 'option_index'] }],
+});
+
+/**
+ * "Events in channels" — Slack Events-app equivalent. One row per created
+ * event, posted as a type: 'event' message the same way a Poll is posted
+ * as type: 'poll'. message_id is kept so the reminder sweep's own posts
+ * and the RSVP endpoint both know which bot message to re-render counts
+ * into (same "update the bot's own message in place" idea button-click
+ * interactions use).
+ */
+const Event = sequelize.define('Event', {
+    id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+    channel_id: { type: DataTypes.STRING, allowNull: false },
+    created_by: { type: DataTypes.STRING, allowNull: false },
+    created_by_name: { type: DataTypes.STRING, allowNull: true },
+    title: { type: DataTypes.STRING, allowNull: false },
+    description: { type: DataTypes.TEXT, allowNull: true },
+    event_at: { type: DataTypes.DATE, allowNull: false },
+    message_id: { type: DataTypes.UUID, allowNull: true },
+    reminder_24h_sent: { type: DataTypes.BOOLEAN, defaultValue: false },
+    reminder_1h_sent: { type: DataTypes.BOOLEAN, defaultValue: false },
+});
+
+const EventRsvp = sequelize.define('EventRsvp', {
+    id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
+    event_id: { type: DataTypes.UUID, allowNull: false },
+    user_id: { type: DataTypes.STRING, allowNull: false },
+    response: { type: DataTypes.ENUM('yes', 'no', 'maybe'), allowNull: false },
+}, {
+    indexes: [{ unique: true, fields: ['event_id', 'user_id'] }],
 });
 
 /**
@@ -2205,6 +2249,17 @@ const isGroupAdmin = (user) => user?.role === 'admin';
 // isGroupAdmin() check already in this file keeps working unchanged for
 // a superadmin — only the admin-roster actions need this stricter check.
 const isSuperAdmin = (user) => isGroupAdmin(user) && !!user?.is_superadmin;
+// Fixed ids seeded by migration 042 — built-in bots, not per-installation
+// Apps-platform bots, so there's exactly one of each ever, no lookup needed.
+const BIRTHDAY_BOT_ID = '10000000-0000-4000-8000-000000000001';
+const EVENT_BOT_ID = '10000000-0000-4000-8000-000000000002';
+/** A built-in bot only shows up in a channel's member list / avatar-tap
+ *  profile once it's actually posted there — same "never present until
+ *  added" idea as the Apps platform's explicit per-channel add, just
+ *  automatic since there's no admin install step for a built-in bot. */
+async function ensureBotMembership(channelId, botId) {
+    await ChannelMember.findOrCreate({ where: { channelId, userId: botId }, defaults: { role: 'member' } });
+}
 // Matches real Slack: building/configuring an app doesn't need workspace-admin
 // rights (anyone can be a developer) — only installing it into the actual
 // workspace (POST /api/oauth/authorize) and workspace-wide moderation
@@ -3086,7 +3141,11 @@ app.get('/api/messages/:containerId', auth.requireAuth, async (req, res) => {
         const polls = pollIds.length ? await Poll.findAll({ where: { id: { [Op.in]: pollIds } } }) : [];
         const pollSummaries = new Map();
         for (const poll of polls) pollSummaries.set(poll.id, await pollSummary(poll, req.user.id));
-        res.json(await Promise.all(messages.map((m) => serializeMessage(m, req.user.id, { starred, pollSummaries }))));
+        const eventIds = messages.filter((m) => m.type === 'event' && m.event_id).map((m) => m.event_id);
+        const events = eventIds.length ? await Event.findAll({ where: { id: { [Op.in]: eventIds } } }) : [];
+        const eventSummaries = new Map();
+        for (const ev of events) eventSummaries.set(ev.id, await eventSummary(ev, req.user.id));
+        res.json(await Promise.all(messages.map((m) => serializeMessage(m, req.user.id, { starred, pollSummaries, eventSummaries }))));
     } catch (e) {
         console.error(e);
         res.json([]);
@@ -3100,7 +3159,7 @@ app.get('/api/messages/:containerId', auth.requireAuth, async (req, res) => {
  * Pulled out so a second endpoint (thread detail) can't silently drift from
  * this one by hand-rolling its own mapping.
  */
-async function serializeMessage(m, viewerId, { starred, pollSummaries } = {}) {
+async function serializeMessage(m, viewerId, { starred, pollSummaries, eventSummaries } = {}) {
     const isStarred = starred
         ? starred.has(m.id)
         : !!(await StarredMessage.findOne({ where: { user_id: viewerId, message_id: m.id } }));
@@ -3110,6 +3169,14 @@ async function serializeMessage(m, viewerId, { starred, pollSummaries } = {}) {
         if (poll === undefined) {
             const row = await Poll.findByPk(m.poll_id);
             poll = row ? await pollSummary(row, viewerId) : null;
+        }
+    }
+    let event;
+    if (m.type === 'event' && m.event_id) {
+        event = eventSummaries?.get(m.event_id);
+        if (event === undefined) {
+            const row = await Event.findByPk(m.event_id);
+            event = row ? await eventSummary(row, viewerId) : null;
         }
     }
     const mentions = m.mentions ?? await Mention.findAll({ where: { message_id: m.id }, include: [{ model: User, as: 'user', attributes: ['id', 'name', 'handle'] }] });
@@ -3133,6 +3200,7 @@ async function serializeMessage(m, viewerId, { starred, pollSummaries } = {}) {
         forwarded_from: m.forwarded_from,
         thread_reply_count: m.thread_reply_count || 0,
         poll: m.type === 'poll' ? (poll || null) : undefined,
+        event: m.type === 'event' ? (event || null) : undefined,
         enriched_mentions: (mentions || []).map((mn) => ({
             user_id: mn.user ? mn.user.id : '',
             display_name: mn.user ? mn.user.name : '',
@@ -4356,6 +4424,191 @@ app.post('/api/polls/:id/vote', auth.requireAuth, async (req, res) => {
         res.status(500).json({ error: 'server_error' });
     }
 });
+
+// --- Events (Slack Events-app equivalent: Event Bot posts an RSVP card) ---
+
+/** RSVP counts + "my response" shape shared by every event read path —
+ *  same role pollSummary plays for polls. */
+async function eventSummary(event, userId) {
+    const rsvps = await EventRsvp.findAll({ where: { event_id: event.id } });
+    const counts = { yes: 0, no: 0, maybe: 0 };
+    for (const r of rsvps) counts[r.response] = (counts[r.response] || 0) + 1;
+    const mine = rsvps.find((r) => r.user_id === userId);
+    return {
+        id: event.id,
+        channel_id: event.channel_id,
+        created_by: event.created_by,
+        created_by_name: event.created_by_name,
+        title: event.title,
+        description: event.description,
+        event_at: Number(new Date(event.event_at)),
+        counts,
+        my_response: mine ? mine.response : null,
+        is_past: new Date(event.event_at).getTime() < Date.now(),
+    };
+}
+
+/** Any member of the channel can create an event — matching Slack, where
+ *  anyone who can post can post an event card. Posts as Event Bot, not the
+ *  creator, so it reads as an automated announcement (and so every event
+ *  card looks the same regardless of who made it), same spirit as the
+ *  ⚡-prefixed Workflow sender. */
+app.post('/api/channels/:id/events', auth.requireAuth, async (req, res) => {
+    try {
+        const channelId = req.params.id;
+        const { title, description, eventAt } = req.body;
+        if (!title || !String(title).trim()) return res.status(400).json({ error: 'bad_request', message: 'title required' });
+        const when = new Date(eventAt);
+        if (isNaN(when)) return res.status(400).json({ error: 'bad_request', message: 'eventAt is required' });
+        const member = await ChannelMember.findOne({ where: { channelId, userId: req.user.id } });
+        if (!member && !isGroupAdmin(req.user)) {
+            return res.status(403).json({ error: 'forbidden', message: 'Not a member of this channel' });
+        }
+        const event = await Event.create({
+            channel_id: channelId, created_by: req.user.id, created_by_name: req.user.name,
+            title: String(title).trim().slice(0, 255), description: description ? String(description).slice(0, 2000) : null,
+            event_at: when,
+        });
+        await ensureBotMembership(channelId, EVENT_BOT_ID);
+        const msg = await Message.create({
+            senderId: EVENT_BOT_ID, senderName: 'Event Bot', senderAvatarUrl: '',
+            channelId, type: 'event', body: event.title, event_id: event.id,
+        });
+        event.message_id = msg.id;
+        await event.save();
+        const summary = await eventSummary(event, req.user.id);
+        realtime.toContainer(channelId, 'message', {
+            id: msg.id, container_id: channelId, sender_id: msg.senderId, sender_name: msg.senderName,
+            sender_avatar_url: msg.senderAvatarUrl, text: msg.body, type: 'event', event: summary,
+            sent_at: Number(msg.timestamp), status: msg.status,
+        });
+        res.json({ message: msg, event: summary });
+    } catch (e) {
+        console.error('[event-create] failed:', e.message);
+        res.status(500).json({ error: 'server_error' });
+    }
+});
+
+app.get('/api/events/:id', auth.requireAuth, async (req, res) => {
+    try {
+        const event = await Event.findByPk(req.params.id);
+        if (!event) return res.status(404).json({ error: 'not_found' });
+        if (!(await canAccessContainer(req.user.id, event.channel_id, req.user))) {
+            return res.status(403).json({ error: 'forbidden' });
+        }
+        res.json(await eventSummary(event, req.user.id));
+    } catch (e) { res.status(500).json({ error: 'server_error' }); }
+});
+
+/** Sets/changes/clears the caller's own RSVP — one response per person,
+ *  switching response just overwrites it (no separate "remove" action). */
+app.post('/api/events/:id/rsvp', auth.requireAuth, async (req, res) => {
+    try {
+        const event = await Event.findByPk(req.params.id);
+        if (!event) return res.status(404).json({ error: 'not_found' });
+        if (!(await canAccessContainer(req.user.id, event.channel_id, req.user))) {
+            return res.status(403).json({ error: 'forbidden' });
+        }
+        const response = req.body.response;
+        if (!['yes', 'no', 'maybe'].includes(response)) {
+            return res.status(400).json({ error: 'bad_request', message: 'response must be yes, no, or maybe' });
+        }
+        const [row] = await EventRsvp.findOrCreate({
+            where: { event_id: event.id, user_id: req.user.id }, defaults: { response },
+        });
+        if (row.response !== response) { row.response = response; await row.save(); }
+        const summary = await eventSummary(event, req.user.id);
+        realtime.toContainer(event.channel_id, 'event-updated', summary);
+        res.json(summary);
+    } catch (e) {
+        console.error('[event-rsvp] failed:', e.message);
+        res.status(500).json({ error: 'server_error' });
+    }
+});
+
+/** T-24h and T-1h reminders, posted as a normal Event Bot channel message
+ *  (not a DM) — reuses createMessage's existing push-notification fan-out
+ *  for free instead of building a second notification path. Evaluated
+ *  every minute; the reminder windows below (a few minutes wide) make that
+ *  safe without needing a cron-exact trigger. */
+async function sendEventReminders() {
+    try {
+        const now = Date.now();
+        const windowMs = 2 * 60000;   // sweep runs every 60s; a bit of slack
+        const upcoming = await Event.findAll({
+            where: { event_at: { [Op.gte]: new Date(now) }, [Op.or]: [{ reminder_24h_sent: false }, { reminder_1h_sent: false }] },
+        });
+        for (const event of upcoming) {
+            const diff = new Date(event.event_at).getTime() - now;
+            try {
+                if (!event.reminder_24h_sent && diff <= 24 * 3600000 && diff > 24 * 3600000 - windowMs) {
+                    await createMessage({
+                        senderId: EVENT_BOT_ID, senderName: 'Event Bot', senderAvatarUrl: '',
+                        body: `⏰ Reminder: **${event.title}** is tomorrow at ${new Date(event.event_at).toLocaleString()}.`,
+                        channelId: event.channel_id, type: 'text',
+                    });
+                    event.reminder_24h_sent = true;
+                    await event.save();
+                }
+                if (!event.reminder_1h_sent && diff <= 3600000 && diff > 3600000 - windowMs) {
+                    await createMessage({
+                        senderId: EVENT_BOT_ID, senderName: 'Event Bot', senderAvatarUrl: '',
+                        body: `⏰ Reminder: **${event.title}** starts in 1 hour.`,
+                        channelId: event.channel_id, type: 'text',
+                    });
+                    event.reminder_1h_sent = true;
+                    await event.save();
+                }
+            } catch (e) {
+                console.error('[event-reminder] failed for', event.id, e.message);
+            }
+        }
+    } catch (e) {
+        console.error('[event-reminder-sweep]', e.message);
+    }
+}
+setInterval(sendEventReminders, 60000);
+
+// --- Birthday Bot (Slack BirthdayBot equivalent) ---
+
+/** Once a day, bundled into one post (Confetti-Bot style) rather than one
+ *  message per person, so a shared birthday doesn't spam the channel.
+ *  Guarded by Workspace.last_birthday_run_date so a restart within the
+ *  same minute can't double-post the same morning. */
+async function sendBirthdayAnnouncements() {
+    try {
+        const now = new Date();
+        if (now.getHours() !== 9 || now.getMinutes() !== 0) return;
+        const today = now.toISOString().slice(0, 10);
+        const workspaces = await Workspace.findAll({ where: { birthday_channel_id: { [Op.ne]: null } } });
+        for (const ws of workspaces) {
+            if (ws.last_birthday_run_date === today) continue;
+            ws.last_birthday_run_date = today;
+            await ws.save();
+            try {
+                const mmdd = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+                const celebrants = await User.findAll({ where: { birthday: mmdd, is_active: true } });
+                if (!celebrants.length) continue;
+                const channel = await Channel.findByPk(ws.birthday_channel_id, { attributes: ['id', 'is_active'] });
+                if (!channel || channel.is_active === false) continue;
+                await ensureBotMembership(channel.id, BIRTHDAY_BOT_ID);
+                const names = celebrants.map((u) => u.name).filter(Boolean);
+                const body = names.length === 1
+                    ? `🎂 Happy Birthday, ${names[0]}! 🎉`
+                    : `🎂 Happy Birthday to ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}! 🎉`;
+                await createMessage({
+                    senderId: BIRTHDAY_BOT_ID, senderName: 'Birthday Bot', senderAvatarUrl: '',
+                    body, channelId: channel.id, type: 'text',
+                });
+            } catch (e) {
+                console.error('[birthday-sweep] failed for workspace', ws.id, e.message);
+            }
+        }
+    } catch (e) {
+        console.error('[birthday-sweep]', e.message);
+    }
+}
+setInterval(sendBirthdayAnnouncements, 60000);
 
 /**
  * Same story as reactions above: the Android app has called DELETE on this
@@ -5765,9 +6018,20 @@ app.put('/api/users/:phone', auth.requireAuth, async (req, res) => {
         // The path param is not trusted: you may only edit your own profile.
         const user = await User.findByPk(req.user.id);
         if (!user) return res.status(404).json({ error: 'User not found' });
-        const { name, bio, avatarUrl, status_emoji, status_text, status_duration_minutes, email_digest_opt_out, has_onboarded } = req.body;
+        const { name, bio, avatarUrl, status_emoji, status_text, status_duration_minutes, email_digest_opt_out, has_onboarded, birthday } = req.body;
         if (name) user.name = name;
         if (bio) user.bio = bio;
+        // "MM-DD" only, no year — opt-out by sending null. Validated here
+        // rather than trusted as-is since it drives a daily DB query match.
+        if (birthday !== undefined) {
+            if (birthday === null || birthday === '') {
+                user.birthday = null;
+            } else if (/^\d{2}-\d{2}$/.test(birthday)) {
+                user.birthday = birthday;
+            } else {
+                return res.status(400).json({ error: 'bad_request', message: 'birthday must be MM-DD' });
+            }
+        }
         if (avatarUrl) user.avatarUrl = avatarUrl;
         // Explicit undefined check (not truthy) — status has to be clearable
         // to "", which `if (status_text)` would silently ignore.
@@ -6003,8 +6267,8 @@ app.get('/api/admin/security-events', auth.requireAuth, async (req, res) => {
 app.get('/api/admin/permissions', auth.requireAuth, async (req, res) => {
     try {
         const workspaceId = await resolveWorkspaceId();
-        const ws = await Workspace.findByPk(workspaceId, { attributes: ['restrict_channel_creation'] });
-        res.json({ restrict_channel_creation: !!ws?.restrict_channel_creation });
+        const ws = await Workspace.findByPk(workspaceId, { attributes: ['restrict_channel_creation', 'birthday_channel_id'] });
+        res.json({ restrict_channel_creation: !!ws?.restrict_channel_creation, birthday_channel_id: ws?.birthday_channel_id || null });
     } catch (e) { res.status(500).json({ error: 'server_error' }); }
 });
 
@@ -6019,7 +6283,19 @@ app.put('/api/admin/permissions', auth.requireAuth, async (req, res) => {
             await ws.save();
             await logAudit(req.user, 'workspace.channel_creation_restriction_changed', 'workspace', ws.id, `restricted: ${ws.restrict_channel_creation}`);
         }
-        res.json({ restrict_channel_creation: ws.restrict_channel_creation });
+        // Birthday Bot's one celebrations channel — null clears it (bot
+        // goes quiet, same as never having set one).
+        if ('birthday_channel_id' in req.body) {
+            const channelId = req.body.birthday_channel_id;
+            if (channelId) {
+                const channel = await Channel.findByPk(channelId, { attributes: ['id'] });
+                if (!channel) return res.status(400).json({ error: 'bad_request', message: 'Unknown channel' });
+            }
+            ws.birthday_channel_id = channelId || null;
+            await ws.save();
+            await logAudit(req.user, 'workspace.birthday_channel_changed', 'workspace', ws.id, `channel: ${ws.birthday_channel_id}`);
+        }
+        res.json({ restrict_channel_creation: ws.restrict_channel_creation, birthday_channel_id: ws.birthday_channel_id });
     } catch (e) { res.status(500).json({ error: 'server_error' }); }
 });
 

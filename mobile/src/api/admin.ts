@@ -42,6 +42,7 @@ export const setSuperAdmin = (id: string, isSuperAdmin: boolean) =>
 
 export interface WorkspacePermissions {
   restrict_channel_creation: boolean;
+  birthday_channel_id: string | null;
 }
 
 export const getPermissions = () => client.get<WorkspacePermissions>("/admin/permissions").then((res) => res.data);

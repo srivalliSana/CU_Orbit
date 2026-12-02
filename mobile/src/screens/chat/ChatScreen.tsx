@@ -18,9 +18,10 @@ import Composer from "../../components/Composer";
 import ForwardModal from "../../components/ForwardModal";
 import UserProfileModal from "../../components/UserProfileModal";
 import PollComposerModal from "../../components/PollComposerModal";
+import EventComposerModal from "../../components/EventComposerModal";
 import AddToListSheet from "../../components/lists/AddToListSheet";
 import EditMessageModal from "../../components/EditMessageModal";
-import { createPoll } from "../../api/messages";
+import { createPoll, createEvent } from "../../api/messages";
 import { cancelScheduledMessage, createScheduledMessage, getScheduledMessages, type ScheduledMessageRow } from "../../api/scheduled";
 import { getConversationPrefs, setConversationPref } from "../../api/conversations";
 import { dayLabel } from "../../lib/format";
@@ -42,7 +43,7 @@ export default function ChatScreen({ route, navigation }: Props) {
   const { containerId, title, kind, scrollToMessageId } = route.params;
   const [wallpaper, setWallpaper] = useState<string | null>(null);
   const [wallpaperPickerOpen, setWallpaperPickerOpen] = useState(false);
-  const { data: messages, isLoading, error, refetch, send, retrySend, react, remove, hide, edit, pin, star, vote, action, loadOlder, hasOlder, loadingOlder } = useMessages(containerId);
+  const { data: messages, isLoading, error, refetch, send, retrySend, react, remove, hide, edit, pin, star, vote, action, rsvp, loadOlder, hasOlder, loadingOlder } = useMessages(containerId);
   const { typingName, notifyTyping } = useTyping(containerId);
   const selfId = useAuthStore((s) => s.user?.id);
   const selfRole = useAuthStore((s) => s.user?.role);
@@ -66,6 +67,7 @@ export default function ChatScreen({ route, navigation }: Props) {
   const [forwarding, setForwarding] = useState<Message[]>([]);
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
   const [creatingPoll, setCreatingPoll] = useState(false);
+  const [creatingEvent, setCreatingEvent] = useState(false);
 
   // Long-pressing a message drops the whole screen into selection mode —
   // top/bottom bars replace the normal header/composer (see the header
@@ -157,6 +159,7 @@ export default function ChatScreen({ route, navigation }: Props) {
   const sheetSubtitle = (m: Message) => {
     if (m.type === "text") return m.text;
     if (m.type === "poll") return m.poll?.question;
+    if (m.type === "event") return m.event?.title;
     const name = m.attachments?.[0]?.name;
     if (name) return name;
     if (m.type === "image") return "Photo";
@@ -482,7 +485,7 @@ export default function ChatScreen({ route, navigation }: Props) {
           <Pressable style={styles.pinnedTap} onPress={() => jumpToMessage(pinnedMessage.id)}>
             <Ionicons name="pin" size={14} color={colors.primary} />
             <Text style={styles.pinnedText} numberOfLines={1}>
-              {pinnedMessage.text || (pinnedMessage.type === "poll" ? pinnedMessage.poll?.question : "Attachment")}
+              {pinnedMessage.text || (pinnedMessage.type === "poll" ? pinnedMessage.poll?.question : pinnedMessage.type === "event" ? pinnedMessage.event?.title : "Attachment")}
             </Text>
           </Pressable>
           <Pressable onPress={() => setPinnedDismissed(true)} hitSlop={8}>
@@ -544,6 +547,7 @@ export default function ChatScreen({ route, navigation }: Props) {
                 onReply={() => setReplyTo(item)}
                 onOpenProfile={(userId) => setProfileUserId(userId)}
                 onVote={item.poll ? (optionIndex) => vote.mutate({ pollId: item.poll!.id, optionIndex }) : undefined}
+                onRsvp={item.event ? (response) => rsvp.mutate({ eventId: item.event!.id, response }) : undefined}
                 onAction={(actionId, value) => action.mutate({ messageId: item.id, actionId, value })}
                 onJumpToMessage={jumpToMessage}
                 currentUserId={selfId}
@@ -633,6 +637,7 @@ export default function ChatScreen({ route, navigation }: Props) {
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}
           onCreatePoll={kind === "channel" ? () => setCreatingPoll(true) : undefined}
+          onCreateEvent={kind === "channel" ? () => setCreatingEvent(true) : undefined}
         />
       )}
       </View>
@@ -645,6 +650,16 @@ export default function ChatScreen({ route, navigation }: Props) {
           refetch();
         }}
         onClose={() => setCreatingPoll(false)}
+      />
+
+      <EventComposerModal
+        visible={creatingEvent}
+        onCreate={async ({ title, description, eventAt }) => {
+          await createEvent(containerId, { title, description, eventAt });
+          setCreatingEvent(false);
+          refetch();
+        }}
+        onClose={() => setCreatingEvent(false)}
       />
 
       <ActionSheet

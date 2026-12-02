@@ -7,6 +7,7 @@ import {
   setPermissions, setSuperAdmin, setUserActive,
 } from '../api/admin';
 import { timeLabel } from '../lib/format';
+import { getHome } from '../api/chat';
 import AppsTab from './admin/AppsTab';
 
 const ROLES = ['student', 'faculty', 'admin', 'examcell', 'coordinator'];
@@ -403,16 +404,36 @@ function Modal({ title, onClose, children }) {
   );
 }
 
-/** Slack-style workspace permission toggles. Just channel creation for
- *  now — off (default) lets any member create a channel, on restricts it
- *  to workspace admins. Direct messages are never affected. */
+/** Slack-style workspace permission toggles: who can create channels, plus
+ *  Birthday Bot's one celebrations channel. Off (default) lets any member
+ *  create a channel, on restricts it to workspace admins; direct messages
+ *  are never affected either way. */
 function PermissionsTab() {
   const [perms, setPerms] = useState(null);
+  const [channels, setChannels] = useState([]);
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [birthdaySaving, setBirthdaySaving] = useState(false);
   const queryClient = useQueryClient();
 
   useEffect(() => { getPermissions().then(setPerms).catch((e) => setError(e.message)); }, []);
+  // Only the channels this admin is actually a member of — good enough for
+  // picking a celebrations channel (same as everywhere else here: no
+  // separate "list every channel in the workspace" admin endpoint exists).
+  useEffect(() => { getHome().then((d) => setChannels(d.channels || [])).catch(() => {}); }, []);
+
+  const setBirthdayChannel = async (channelId) => {
+    setBirthdaySaving(true);
+    setError(null);
+    try {
+      const updated = await setPermissions({ birthday_channel_id: channelId || null });
+      setPerms(updated);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBirthdaySaving(false);
+    }
+  };
 
   const toggleRestrict = async () => {
     const next = !perms.restrict_channel_creation;
@@ -457,6 +478,29 @@ function PermissionsTab() {
           disabled={saving}
           className="h-5 w-5 shrink-0"
         />
+      </label>
+
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Birthday Bot</h3>
+      <label className="flex items-center justify-between gap-4 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+        <span>
+          <span className="block text-sm font-medium text-slate-700 dark:text-slate-200">Celebrations channel</span>
+          <span className="mt-0.5 block text-xs text-slate-400">
+            {perms.birthday_channel_id
+              ? 'Birthday Bot posts here every morning for anyone with a birthday today.'
+              : 'Not set — Birthday Bot stays quiet until a channel is chosen.'}
+          </span>
+        </span>
+        <select
+          value={perms.birthday_channel_id || ''}
+          onChange={(e) => setBirthdayChannel(e.target.value)}
+          disabled={birthdaySaving}
+          className="shrink-0 rounded-lg bg-slate-100 px-2 py-1.5 text-xs text-slate-700 outline-none dark:bg-slate-800 dark:text-slate-200"
+        >
+          <option value="">None</option>
+          {channels.map((c) => (
+            <option key={c.id} value={c.id}>#{c.name}</option>
+          ))}
+        </select>
       </label>
     </div>
   );

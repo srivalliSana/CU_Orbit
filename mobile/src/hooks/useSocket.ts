@@ -63,10 +63,18 @@ export function useChannelSocket(containerId: string) {
         queryClient.invalidateQueries({ queryKey: ["messages", containerId] });
       }
     });
+    // RSVP counts change without a new message being sent, same reasoning
+    // as poll-updated above.
+    const unsubscribeEvent = socket.on("event-updated", (ev: { channel_id: string }) => {
+      if (ev.channel_id === containerId) {
+        queryClient.invalidateQueries({ queryKey: ["messages", containerId] });
+      }
+    });
 
     return () => {
       unsubscribe();
       unsubscribePoll();
+      unsubscribeEvent();
       socket.leave(containerId);
     };
   }, [containerId, queryClient]);

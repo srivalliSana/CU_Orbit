@@ -31,6 +31,17 @@ export const createPoll = (channelId, { question, options, multipleChoice, quizM
 export const votePoll = (pollId, optionIndex) =>
   api(`/api/polls/${pollId}/vote`, { method: 'POST', body: JSON.stringify({ optionIndex }) });
 
+export const createEvent = (channelId, { title, description, eventAt }) =>
+  api(`/api/channels/${encodeURIComponent(channelId)}/events`, {
+    method: 'POST',
+    body: JSON.stringify({ title, description, eventAt }),
+  });
+
+export const getEvent = (eventId) => api(`/api/events/${eventId}`);
+
+export const rsvpEvent = (eventId, response) =>
+  api(`/api/events/${eventId}/rsvp`, { method: 'POST', body: JSON.stringify({ response }) });
+
 export const getSharedMedia = (containerId, type) =>
   api(`/api/containers/${encodeURIComponent(containerId)}/media?type=${encodeURIComponent(type)}`);
 
