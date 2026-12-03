@@ -19,7 +19,7 @@
     },
     "android": {
       "package": "ac.in.cutm.cuorbit",
-      "versionCode": 72,
+      "versionCode": 73,
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "backgroundColor": "#071B20",

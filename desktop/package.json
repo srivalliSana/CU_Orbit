@@ -1,0 +1,50 @@
+{
+  "name": "cu-orbit-desktop",
+  "version": "1.0.0",
+  "description": "Let's Connect (CU Orbit) desktop app — an Electron wrapper around the web portal with a tray icon, native notifications, and auto-update.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win --publish never",
+    "build:mac": "electron-builder --mac --publish never",
+    "release": "electron-builder --win --mac --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "ac.in.cutm.cuorbit.desktop",
+    "productName": "CU Orbit",
+    "icon": "build/icon.png",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    },
+    "mac": {
+      "target": ["dmg", "zip"],
+      "icon": "build/icon.png",
+      "category": "public.app-category.social-networking"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://letsconnect.cutm.ac.in/downloads/desktop/"
+      }
+    ]
+  }
+}

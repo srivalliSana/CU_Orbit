@@ -1467,7 +1467,13 @@ app.get('/', async (req, res) => {
 
                         <div class="hero-in-delay-2 hero-ctas">
                             <a class="btn btn-shine btn-primary" href="/?download=true">
-                                <i class="fa-brands fa-android" aria-hidden="true"></i> Download Android APK
+                                <i class="fa-brands fa-android" aria-hidden="true"></i> Android
+                            </a>
+                            <a class="btn btn-ghost" href="/downloads/desktop/CU-Orbit-Setup.exe">
+                                <i class="fa-brands fa-windows" aria-hidden="true"></i> Windows
+                            </a>
+                            <a class="btn btn-ghost" href="/downloads/desktop/CU-Orbit.dmg">
+                                <i class="fa-brands fa-apple" aria-hidden="true"></i> Mac
                             </a>
                             <a class="btn btn-ghost" href="/portal">
                                 Continue in Web Portal <span aria-hidden="true">→</span>
@@ -1681,7 +1687,11 @@ Authorization: Bearer YOUR_ACCESS_TOKEN
                 <div class="shell">
                     <div class="cta-box reveal">
                         <h2>Give every campus conversation a place to go next.</h2>
-                        <a class="btn btn-shine" style="background:#fff;color:#142f35;" href="/?download=true">Download the APK <span aria-hidden="true">→</span></a>
+                        <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap;">
+                            <a class="btn btn-shine" style="background:#fff;color:#142f35;" href="/?download=true"><i class="fa-brands fa-android" aria-hidden="true"></i> Android</a>
+                            <a class="btn btn-shine" style="background:#fff;color:#142f35;" href="/downloads/desktop/CU-Orbit-Setup.exe"><i class="fa-brands fa-windows" aria-hidden="true"></i> Windows</a>
+                            <a class="btn btn-shine" style="background:#fff;color:#142f35;" href="/downloads/desktop/CU-Orbit.dmg"><i class="fa-brands fa-apple" aria-hidden="true"></i> Mac</a>
+                        </div>
                     </div>
                 </div>
             </section>
@@ -1691,7 +1701,7 @@ Authorization: Bearer YOUR_ACCESS_TOKEN
                     <div class="footer-grid">
                         <div class="footer-intro"><div class="pulse-mark" aria-hidden="true"><span></span><span></span><span></span></div><p>Real-time messaging, channels, and an app platform — built for the people learning, teaching, researching, and building across Centurion University.</p></div>
                         <div class="footer-col"><h3>Product</h3><a href="#features">Features</a><a href="#apps">Apps &amp; integrations</a><a href="#guide">Developer guide</a></div>
-                        <div class="footer-col"><h3>Get started</h3><a href="/?download=true">Android APK</a><a href="/portal">Web portal</a><a href="#download">Download</a></div>
+                        <div class="footer-col"><h3>Get started</h3><a href="/?download=true">Android APK</a><a href="/downloads/desktop/CU-Orbit-Setup.exe">Windows app</a><a href="/downloads/desktop/CU-Orbit.dmg">Mac app</a><a href="/portal">Web portal</a></div>
                         <div class="footer-col"><h3>Campus</h3><a href="/portal">Sign in</a><a href="#apps">Register an app</a></div>
                     </div>
                     <div class="footer-bottom"><span>&copy; 2026 Let's Connect</span><span>Built for Centurion University.</span></div>
@@ -1941,6 +1951,12 @@ app.get('/api/system/latest-version', async (req, res) => {
 // Serve APKs directly so the app can download without going through the
 // landing page's HTML.
 app.use('/downloads', express.static(path.join(__dirname, 'downloads')));
+
+// Windows/Mac installers + electron-updater's own feed files (latest.yml,
+// latest-mac.yml) — see desktop/README.md for how a new release lands here.
+// Same plain static-folder approach as the APK above; electron-updater
+// fetches these feed files itself, no API endpoint needed.
+app.use('/downloads/desktop', express.static(path.join(__dirname, 'downloads-desktop')));
 
 // --- PEOPLE DIRECTORY (CampusOne-backed) ---
 

@@ -1,0 +1,51 @@
+name: Build desktop installers
+
+# A Mac installer can only be built on real macOS (Apple's tooling doesn't
+# run on Linux/Windows), so this always uses actual Windows and macOS
+# runners rather than trying to cross-compile from one machine — see
+# desktop/README.md for why.
+on:
+  push:
+    tags:
+      - 'desktop-v*'
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - run: npm install
+
+      - name: Build Windows installer
+        if: matrix.os == 'windows-latest'
+        run: npm run build:win
+
+      - name: Build Mac installer
+        if: matrix.os == 'macos-latest'
+        run: npm run build:mac
+
+      # Uploaded as a workflow artifact rather than auto-deployed to the
+      # server — deploying needs SSH credentials this workflow doesn't have
+      # configured. See desktop/README.md's "Releasing a new version" for
+      # the (one manual) upload step.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cu-orbit-desktop-${{ matrix.os }}
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+            desktop/dist/*.yml
+          if-no-files-found: error

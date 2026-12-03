@@ -24,6 +24,13 @@ server/node_modules/
 *.ap_
 *.dex
 
+# Desktop (Electron) build output — built by .github/workflows/desktop-release.yml,
+# uploaded to the server the same way an APK is, never committed.
+desktop/dist/
+*.exe
+*.dmg
+!server/downloads-desktop/.gitkeep
+
 # Vite build output for the web client (built during deploy)
 web/node_modules/
 
